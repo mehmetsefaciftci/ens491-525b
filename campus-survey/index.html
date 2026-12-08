@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>525B · GPS saha turu</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, system-ui, sans-serif; background: #f4f4f2; color: #1d1d1b;
+         padding-bottom: env(safe-area-inset-bottom); }
+  section { background: #fff; border-bottom: 1px solid #ddd; padding: 12px 14px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: #777; margin: 0 0 8px; font-weight: 600; }
+  #top { position: sticky; top: 0; z-index: 1000; padding-top: max(10px, env(safe-area-inset-top)); }
+  #gpsLine { font-size: 15px; font-weight: 600; }
+  #gpsSub { font-size: 13px; color: #555; margin-top: 2px; }
+  .warn { color: #a12a00 !important; }
+  .ok { color: #1c5e2a; }
+  #secureWarn { display: none; background: #fde2d8; color: #7a1f00; padding: 10px 14px; font-size: 14px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .grid2 { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; align-items: center; font-size: 14px; }
+  input[type=text] { font: inherit; font-size: 16px; padding: 7px 9px; border: 1px solid #bbb; border-radius: 8px; width: 100%; }
+  button { font: inherit; font-size: 15px; padding: 10px 12px; border-radius: 10px; border: 1px solid #bbb; background: #fff; color: #1d1d1b; }
+  button:disabled { opacity: .4; }
+  button.primary { background: #1d1d1b; color: #fff; border-color: #1d1d1b; }
+  button.danger { color: #a12a00; border-color: #e0b4a5; }
+  button.sel { background: #2f6fd6; color: #fff; border-color: #2f6fd6; }
+  .seg button { padding: 7px 11px; font-size: 14px; }
+  #labels { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #labels button { min-height: 64px; font-size: 16px; font-weight: 600; text-align: left; line-height: 1.2; }
+  #labels button.walk { grid-column: 1 / -1; min-height: 52px; }
+  #labels button small { display: block; font-weight: 400; font-size: 12px; opacity: .8; margin-top: 3px; }
+  #labelNow { font-size: 14px; margin: 0 0 8px; }
+  #det { font-size: 14px; line-height: 1.5; }
+  #det .state { display: inline-block; padding: 1px 8px; border-radius: 10px; background: #eee; font-size: 13px; }
+  #det .state.at { background: #d8f0dc; color: #1c5e2a; }
+  #det .state.ambiguous, #det .state.poor { background: #fbe9c8; color: #7a4b00; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: right; padding: 4px 4px; border-bottom: 1px solid #eee; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; white-space: normal; }
+  th { color: #666; font-weight: 600; font-size: 12px; }
+  .note { font-size: 12px; color: #666; margin-top: 6px; line-height: 1.4; }
+  #map { height: 42vh; }
+  #log { font-family: ui-monospace, Menlo, monospace; font-size: 12px; max-height: 30vh; overflow: auto; }
+  #log div { padding: 3px 0; border-bottom: 1px solid #eee; }
+</style>
+</head>
+<body>
+
+<div id="secureWarn">Bu sayfa HTTPS üzerinden açılmadı. iPhone Safari konum vermez: sayfayı https:// adresinden açın.</div>
+
+<section id="top">
+  <div id="gpsLine">GPS kapalı</div>
+  <div id="gpsSub">Tur bilgilerini girip "Turu başlat"a basın.</div>
+</section>
+
+<section id="setup">
+  <h2>Tur</h2>
+  <div class="grid2">
+    <span>Tur adı</span><input id="runName" type="text" autocomplete="off">
+    <span>Taşıyan</span><input id="carrier" type="text" placeholder="Bahar / Mehmet" autocomplete="off">
+    <span>Telefon</span><input id="device" type="text" placeholder="ör. iPhone 13" autocomplete="off">
+    <span>Taşıma</span><span class="seg row" id="carrySeg"></span>
+    <span>Not</span><input id="note" type="text" placeholder="hava, kalabalık, saat…" autocomplete="off">
+  </div>
+  <div class="row" style="margin-top:10px">
+    <button id="startBtn" class="primary">Turu başlat</button>
+    <button id="stopBtn" disabled>Durdur</button>
+  </div>
+  <div class="note" id="restoreNote"></div>
+</section>
+
+<section>
+  <h2>Şu an neredesiniz?</h2>
+  <div id="labelNow"></div>
+  <div id="labels"></div>
+  <div class="note">Eserin tam önünde durunca o esere basın; ayrılıp yürümeye başlayınca "Yürüyorum"a basın.
+    Butona bastıktan sonraki ilk <span id="settleS"></span> s istatistiğe katılmaz (yerleşme süresi), CSV'de yine durur.</div>
+</section>
+
+<section>
+  <h2>Tespit (index.html ile aynı kod ve eşikler)</h2>
+  <div id="det">—</div>
+</section>
+
+<section>
+  <h2>Eser başına ölçüm</h2>
+  <table>
+    <thead><tr><th>Eser</th><th>konum</th><th>sapma</th><th>dağılım</th><th>±acc</th><th>tespit</th></tr></thead>
+    <tbody id="statsBody"></tbody>
+  </table>
+  <div class="note">
+    <b>konum</b>: istatistiğe giren konum sayısı (± doğruluk ≤ <span id="maxAccS"></span> m) ·
+    <b>sapma</b>: ölçülen ortalama konumun haritadan girilen koordinata uzaklığı ·
+    <b>dağılım</b>: konumların ortalamaya RMS uzaklığı (95. yüzdelik) ·
+    <b>±acc</b>: telefonun bildirdiği doğruluk, medyan ·
+    <b>tespit</b>: bu esere etiketli konumlarda dedektörün de bu eseri seçtiği pay
+  </div>
+</section>
+
+<div id="map"></div>
+
+<section>
+  <h2>Kayıt</h2>
+  <div class="row">
+    <button id="exportBtn">CSV dışa aktar</button>
+    <button id="summaryBtn">Özet CSV</button>
+    <button id="newRunBtn">Yeni tur</button>
+    <button id="clearBtn" class="danger">Bu turu sil</button>
+  </div>
+  <div class="note">Kayıt telefonda saklanır; sayfa yenilense de kaybolmaz. Her turun sonunda CSV'yi dışa aktarın.
+    Ekran kilitlenirse veya Safari arka plana geçerse iOS konum göndermeyi durdurur; bu boşluklar CSV'de "hidden/visible" satırı olarak görünür.</div>
+</section>
+
+<section>
+  <h2>Olaylar</h2>
+  <div id="log"></div>
+</section>
+
+<script>
+// Pure logic below, no DOM. Copied unchanged from artwork-detect/index.html.
+// DETECTOR START
+const ARTWORKS = [
+  { id: 'sakura', name: 'Sakura Monument', lat: 40.890889, lon: 29.377333 },
+  { id: 'garden', name: 'Tosun Terzioğlu Botanical Garden', lat: 40.890664, lon: 29.377205 },
+  { id: 'tree', name: 'Durmuş Ali Demir Memorial Tree', lat: 40.890889, lon: 29.379833 },
+  { id: 'qa', name: 'Q & A Sculpture', lat: 40.891778, lon: 29.380361 },
+];
+
+// Provisional values — to be tuned with the site-walk logs.
+const CFG = {
+  enterR: 20,      // m: closer than this → candidate
+  exitR: 30,       // m: farther than this from the current artwork → left it
+  maxAcc: 25,      // m: fixes with worse reported accuracy are ignored
+  minFixes: 3,     // consecutive fixes needed before entering, switching or leaving
+  ambigMargin: 6,  // m: the two nearest closer than this to each other → ambiguous
+  switchMargin: 12,// m: to switch from the current artwork, the new one must be this much nearer
+  smoothN: 5,      // fixes averaged (≈5 s at 1 fix/s), weighted by 1/accuracy²
+};
+
+function distanceM(lat1, lon1, lat2, lon2) {
+  const R = 6371000, r = Math.PI / 180;
+  const dp = (lat2 - lat1) * r, dl = (lon2 - lon1) * r;
+  const h = Math.sin(dp / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dl / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+function createDetector(artworks = ARTWORKS, cfg = CFG) {
+  let current = null, pending = null, pendingCount = 0, outsideCount = 0;
+  const recent = [];
+
+  // fix = { lat, lon, acc } → returns what the UI needs, plus an event when the artwork changes
+  function update(fix) {
+    const poor = fix.acc > cfg.maxAcc;
+    if (!poor) {
+      recent.push(fix);
+      if (recent.length > cfg.smoothN) recent.shift();
+    }
+    // Smoothed position: accuracy-weighted mean of the recent good fixes
+    let wSum = 0, lat = 0, lon = 0;
+    for (const f of recent) { const w = 1 / (f.acc * f.acc); wSum += w; lat += w * f.lat; lon += w * f.lon; }
+    const pos = recent.length ? { lat: lat / wSum, lon: lon / wSum } : fix;
+
+    const ranked = artworks
+      .map(a => ({ a, d: distanceM(pos.lat, pos.lon, a.lat, a.lon) }))
+      .sort((x, y) => x.d - y.d);
+    const near = ranked[0], second = ranked[1];
+    const out = { current, pos, nearest: near.a, nearestD: near.d, secondD: second ? second.d : null, state: '', reason: '', event: null };
+
+    if (poor) {
+      out.state = 'poor';
+      out.reason = `GPS accuracy ±${Math.round(fix.acc)} m is worse than ${cfg.maxAcc} m; keeping last result`;
+      return out;
+    }
+
+    // Leaving the current artwork: outside exitR for minFixes fixes in a row
+    const dCur = current ? distanceM(pos.lat, pos.lon, current.lat, current.lon) : null;
+    if (current) {
+      outsideCount = dCur > cfg.exitR ? outsideCount + 1 : 0;
+      if (outsideCount >= cfg.minFixes) {
+        out.event = { type: 'left', artwork: current };
+        current = null; outsideCount = 0;
+      }
+    }
+
+    // Candidate: nearest inside enterR, unless the second one is almost as near.
+    // Switching away from the current artwork needs a clear lead over it.
+    let cand = null, ambiguous = false;
+    if (near.d <= cfg.enterR) {
+      if (second && second.d <= cfg.enterR && second.d - near.d < cfg.ambigMargin) ambiguous = true;
+      else if (current && near.a !== current && dCur !== null && dCur - near.d < cfg.switchMargin) ambiguous = true;
+      else cand = near.a;
+    }
+
+    if (cand && cand !== current) {
+      if (pending === cand) pendingCount++;
+      else { pending = cand; pendingCount = 1; }
+      if (pendingCount >= cfg.minFixes) {
+        out.event = { type: 'entered', artwork: cand, from: current };
+        current = cand; pending = null; pendingCount = 0;
+      }
+    } else {
+      pending = null; pendingCount = 0;
+    }
+
+    out.current = current;
+    if (ambiguous) {
+      out.state = 'ambiguous';
+      out.reason = `${near.a.name} (${Math.round(near.d)} m) and ${second.a.name} (${Math.round(second.d)} m) are too close to tell apart`;
+    } else if (current) {
+      out.state = 'at';
+      out.reason = `${Math.round(distanceM(pos.lat, pos.lon, current.lat, current.lon))} m from ${current.name}`;
+    } else if (pending) {
+      out.state = 'confirming';
+      out.reason = `Near ${pending.name}, confirming (${pendingCount}/${cfg.minFixes})`;
+    } else {
+      out.state = 'none';
+      out.reason = `Nearest: ${near.a.name}, ${Math.round(near.d)} m away`;
+    }
+    return out;
+  }
+
+  return { update, get current() { return current; } };
+}
+// DETECTOR END
+
+// ---------- Survey logic ----------
+const SETTLE_S = 5;            // seconds after a label change that stats ignore
+const SAVE_EVERY_MS = 5000;    // how often the run is written to localStorage
+const GAP_WARN_S = 5;          // no fix for this long while running → warning
+const STORE_KEY = 'gpsSurvey525B.v1';
+const COLS = ['kind', 'run', 'carrier', 'device', 'carry', 't_iso', 't_gps_iso', 'lat', 'lon', 'acc',
+  'alt', 'alt_acc', 'speed', 'heading', 'label', 'label_age_s', 'd_label_m',
+  'det_state', 'det_current', 'det_nearest', 'det_nearest_d', 'det_event', 'note'];
+const SHORT = { sakura: 'Sakura', garden: 'Botanik Bahçesi', tree: 'Anı Ağacı', qa: 'Q & A' };
+const byId = Object.fromEntries(ARTWORKS.map(a => [a.id, a]));
+const $ = id => document.getElementById(id);
+
+let run = null;          // { meta: {...}, rows: [...] }
+let detector = createDetector();
+let watchId = null, wakeLock = null, lastFixAt = null, dirty = false;
+let label = 'walk', labelSince = Date.now();
+
+function store(get, val) {
+  try {
+    if (get) { const s = localStorage.getItem(STORE_KEY); return s ? JSON.parse(s) : null; }
+    localStorage.setItem(STORE_KEY, JSON.stringify(val));
+    return true;
+  } catch (e) { return null; }
+}
+function save() {
+  if (!run || !dirty) return;
+  if (store(false, { run, label, labelSince }) === null) logLine('UYARI: telefona kaydedilemedi (depolama dolu veya kapalı). CSV\'yi şimdi dışa aktarın.');
+  dirty = false;
+}
+setInterval(save, SAVE_EVERY_MS);
+
+function defaultRunName() {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `tur-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+}
+function meta() {
+  return { run: $('runName').value.trim() || defaultRunName(), carrier: $('carrier').value.trim(),
+    device: $('device').value.trim(), carry: carry, note: $('note').value.trim() };
+}
+function baseRow(kind) {
+  const m = run.meta;
+  return { kind, run: m.run, carrier: m.carrier, device: m.device, carry: m.carry, t_iso: new Date().toISOString(),
+    t_gps_iso: '', lat: '', lon: '', acc: '', alt: '', alt_acc: '', speed: '', heading: '',
+    label, label_age_s: +((Date.now() - labelSince) / 1000).toFixed(1), d_label_m: '',
+    det_state: '', det_current: '', det_nearest: '', det_nearest_d: '', det_event: '', note: '' };
+}
+function addEvent(kind, note) {
+  if (!run) return;
+  const r = baseRow(kind); r.note = note || '';
+  run.rows.push(r); dirty = true;
+  logLine(`${kind.toUpperCase()} ${note || ''}`);
+}
+
+// ---------- Carry position ----------
+let carry = 'elde';
+for (const opt of ['elde', 'cepte', 'çantada']) {
+  const b = document.createElement('button');
+  b.textContent = opt;
+  b.onclick = () => { carry = opt; if (run) { run.meta.carry = opt; addEvent('carry', opt); } renderCarry(); };
+  $('carrySeg').appendChild(b);
+}
+function renderCarry() { for (const b of $('carrySeg').children) b.classList.toggle('sel', b.textContent === carry); }
+
+// ---------- Labels ----------
+for (const a of ARTWORKS) {
+  const b = document.createElement('button');
+  b.dataset.id = a.id;
+  b.innerHTML = `${SHORT[a.id]}<small>önündeyim</small>`;
+  b.onclick = () => setLabel(a.id);
+  $('labels').appendChild(b);
+}
+{
+  const b = document.createElement('button');
+  b.dataset.id = 'walk'; b.className = 'walk';
+  b.innerHTML = `Yürüyorum<small>hiçbir eserin önünde değilim</small>`;
+  b.onclick = () => setLabel('walk');
+  $('labels').appendChild(b);
+}
+function setLabel(id) {
+  if (id === label) return;
+  label = id; labelSince = Date.now();
+  addEvent('label', id);
+  save(); dirty = true;
+  renderLabels();
+}
+function renderLabels() {
+  for (const b of $('labels').children) b.classList.toggle('sel', b.dataset.id === label);
+  const age = Math.round((Date.now() - labelSince) / 1000);
+  $('labelNow').innerHTML = label === 'walk' ? `Etiket: <b>yürüyor</b> · ${age} s`
+    : `Etiket: <b>${byId[label].name}</b> önünde · ${age} s${age < SETTLE_S ? ' (yerleşiyor)' : ''}`;
+}
+
+// ---------- GPS ----------
+function onFix(p) {
+  if (!run) return;
+  lastFixAt = Date.now();
+  const c = p.coords;
+  const fix = { lat: c.latitude, lon: c.longitude, acc: c.accuracy };
+  const d = detector.update(fix);
+  const r = baseRow('fix');
+  Object.assign(r, {
+    t_gps_iso: new Date(p.timestamp).toISOString(),
+    lat: +c.latitude.toFixed(7), lon: +c.longitude.toFixed(7), acc: +c.accuracy.toFixed(1),
+    alt: c.altitude == null ? '' : +c.altitude.toFixed(1),
+    alt_acc: c.altitudeAccuracy == null ? '' : +c.altitudeAccuracy.toFixed(1),
+    speed: c.speed == null || isNaN(c.speed) ? '' : +c.speed.toFixed(2),
+    heading: c.heading == null || isNaN(c.heading) ? '' : +c.heading.toFixed(0),
+    d_label_m: label === 'walk' ? '' : +distanceM(c.latitude, c.longitude, byId[label].lat, byId[label].lon).toFixed(1),
+    det_state: d.state, det_current: d.current ? d.current.id : '', det_nearest: d.nearest.id,
+    det_nearest_d: +d.nearestD.toFixed(1), det_event: d.event ? `${d.event.type}:${d.event.artwork.id}` : '',
+  });
+  run.rows.push(r); dirty = true;
+  if (d.event) logLine(`DEDEKTÖR ${d.event.type === 'entered' ? 'GİRDİ' : 'ÇIKTI'} ${d.event.artwork.name}`);
+  renderDet(d, r);
+  renderStats();
+  drawFix(c);
+}
+let lastErrLogged = 0;
+function onGpsError(e) {
+  const kind = { 1: 'permission', 2: 'unavailable', 3: 'timeout' }[e.code] || 'unknown';
+  if (e.code === 1) {
+    $('gpsSub').textContent = 'Konum izni yok. iPhone: Ayarlar › Gizlilik › Konum Servisleri › Safari Web Siteleri › "Kullanırken" ve "Hassas Konum" açık olmalı.';
+    $('gpsSub').classList.add('warn');
+    addEvent('error', `${kind} ${e.message || ''}`.trim());
+    return;
+  }
+  // Transient errors (no signal, timeout): log at most one row per 10 s; the status line shows the gap
+  if (Date.now() - lastErrLogged > 10000) { lastErrLogged = Date.now(); addEvent('error', `${kind} ${e.message || ''}`.trim()); }
+}
+function startGps() {
+  if (!navigator.geolocation) { $('gpsSub').textContent = 'Bu tarayıcıda konum yok.'; return; }
+  watchId = navigator.geolocation.watchPosition(onFix, onGpsError, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+}
+function stopGps() { if (watchId !== null) navigator.geolocation.clearWatch(watchId); watchId = null; }
+
+async function keepAwake() {
+  try {
+    if ('wakeLock' in navigator && document.visibilityState === 'visible') {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    }
+  } catch (e) { wakeLock = null; }
+}
+
+// ---------- Start / stop / new / clear ----------
+$('startBtn').onclick = () => {
+  if (!run) {
+    run = { meta: meta(), rows: [] };
+    $('runName').value = run.meta.run;
+    detector = createDetector();
+    labelSince = Date.now();
+    addEvent('start', [run.meta.note, `label=${label}`].filter(Boolean).join(' · '));
+  } else {
+    run.meta = Object.assign(meta(), { run: run.meta.run });
+    addEvent('resume', '');
+  }
+  startGps(); keepAwake(); save();
+  for (const id of ['runName', 'carrier', 'device']) $(id).disabled = true;
+  $('startBtn').disabled = true; $('stopBtn').disabled = false;
+  $('gpsSub').classList.remove('warn');
+  $('gpsSub').textContent = 'Konum bekleniyor…';
+};
+$('stopBtn').onclick = () => {
+  stopGps(); addEvent('stop', ''); save();
+  if (wakeLock) wakeLock.release();
+  $('startBtn').textContent = 'Devam et'; $('startBtn').disabled = false; $('stopBtn').disabled = true;
+};
+$('newRunBtn').onclick = armed('newRunBtn', 'Emin misiniz? (CSV aldınız mı?)', () => {
+  if (watchId !== null) $('stopBtn').onclick();
+  run = null; store(false, null); resetUi();
+});
+$('clearBtn').onclick = armed('clearBtn', 'Tekrar basın: tur silinecek', () => {
+  if (watchId !== null) $('stopBtn').onclick();
+  run = null; store(false, null); resetUi();
+});
+// Two-tap confirmation without browser dialogs
+function armed(id, text, action) {
+  let t = null; const orig = $(id).textContent;
+  return () => {
+    if (t) { clearTimeout(t); t = null; $(id).textContent = orig; action(); return; }
+    $(id).textContent = text;
+    t = setTimeout(() => { t = null; $(id).textContent = orig; }, 3000);
+  };
+}
+function resetUi() {
+  $('runName').value = defaultRunName(); $('note').value = '';
+  for (const id of ['runName', 'carrier', 'device']) $(id).disabled = false;
+  $('startBtn').textContent = 'Turu başlat'; $('startBtn').disabled = false; $('stopBtn').disabled = true;
+  label = 'walk'; labelSince = Date.now(); detector = createDetector(); lastFixAt = null;
+  $('log').innerHTML = ''; $('det').textContent = '—'; $('restoreNote').textContent = '';
+  if (fixLayer) fixLayer.clearLayers();
+  renderLabels(); renderStats();
+}
+
+// ---------- Visibility: iOS stops GPS in the background ----------
+document.addEventListener('visibilitychange', () => {
+  if (!run || watchId === null) return;
+  if (document.visibilityState === 'hidden') { addEvent('hidden', 'ekran kapandı veya Safari arka planda'); save(); }
+  else { addEvent('visible', ''); keepAwake(); }
+});
+window.addEventListener('pagehide', save);
+
+// ---------- Stats ----------
+function median(xs) { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+function pct(xs, q) { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; }
+function artworkStats(rows) {
+  return ARTWORKS.map(a => {
+    const fx = rows.filter(r => r.kind === 'fix' && r.label === a.id && r.label_age_s >= SETTLE_S);
+    const good = fx.filter(r => r.acc <= CFG.maxAcc);
+    const s = { a, n: fx.length, nGood: good.length };
+    if (!good.length) return s;
+    s.lat = good.reduce((t, r) => t + r.lat, 0) / good.length;
+    s.lon = good.reduce((t, r) => t + r.lon, 0) / good.length;
+    s.offset = distanceM(s.lat, s.lon, a.lat, a.lon);
+    const ds = good.map(r => distanceM(r.lat, r.lon, s.lat, s.lon));
+    s.rms = Math.sqrt(ds.reduce((t, d) => t + d * d, 0) / ds.length);
+    s.p95 = pct(ds, 0.95);
+    s.medAcc = median(good.map(r => r.acc));
+    s.medDMap = median(good.map(r => r.d_label_m));
+    s.hit = good.filter(r => r.det_current === a.id).length / good.length;
+    return s;
+  });
+}
+const f0 = x => x == null ? '–' : Math.round(x);
+function renderStats() {
+  const st = run ? artworkStats(run.rows) : [];
+  $('statsBody').innerHTML = ARTWORKS.map((a, i) => {
+    const s = st[i];
+    if (!s || !s.nGood) return `<tr><td>${SHORT[a.id]}</td><td>${s ? s.nGood + '/' + s.n : 0}</td><td>–</td><td>–</td><td>–</td><td>–</td></tr>`;
+    return `<tr><td>${SHORT[a.id]}</td><td>${s.nGood}/${s.n}</td><td><b>${f0(s.offset)} m</b></td>`
+      + `<td>${f0(s.rms)} (${f0(s.p95)}) m</td><td>${f0(s.medAcc)} m</td><td>${Math.round(s.hit * 100)}%</td></tr>`;
+  }).join('');
+  drawMeans(st);
+}
+function renderDet(d, r) {
+  const lbl = label === 'walk' ? '' : ` · etiketli esere uzaklık <b>${f0(r.d_label_m)} m</b>`;
+  $('det').innerHTML = `<span class="state ${d.state}">${d.state}</span> · şu anki eser: <b>${d.current ? d.current.name : '—'}</b><br>`
+    + `${d.reason}${lbl}`;
+}
+
+// ---------- Status line ----------
+setInterval(() => {
+  renderLabels();
+  if (!run) { $('gpsLine').textContent = 'GPS kapalı'; return; }
+  const fixes = run.rows.filter(r => r.kind === 'fix');
+  const last = fixes[fixes.length - 1];
+  const gap = lastFixAt ? (Date.now() - lastFixAt) / 1000 : null;
+  const on = watchId !== null;
+  $('gpsLine').innerHTML = `${on ? 'Kayıtta' : 'Durduruldu'} · ${run.meta.run} · ${fixes.length} konum`;
+  $('gpsLine').className = on ? 'ok' : '';
+  if (last && on) {
+    $('gpsSub').classList.toggle('warn', gap > GAP_WARN_S || last.acc > CFG.maxAcc);
+    $('gpsSub').textContent = `son konum ${gap.toFixed(0)} s önce · ±${f0(last.acc)} m`
+      + (last.acc > CFG.maxAcc ? ' (zayıf, dedektör yok sayıyor)' : '')
+      + ` · ekran kilidi: ${wakeLock ? 'engelli' : 'açık değil, ekranı elle açık tutun'}`;
+  }
+}, 1000);
+
+// ---------- Map ----------
+let map = null, fixLayer = null, meanLayer = null, fixMarker = null, accCircle = null;
+if (window.L) {
+  map = L.map('map').setView([40.8912, 29.3787], 17);
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    { maxZoom: 21, maxNativeZoom: 19, attribution: 'Imagery © Esri' }).addTo(map);
+  for (const a of ARTWORKS) {
+    L.circle([a.lat, a.lon], { radius: CFG.exitR, color: '#ffd166', weight: 1, dashArray: '4 4', fill: false }).addTo(map);
+    L.circle([a.lat, a.lon], { radius: CFG.enterR, color: '#06d6a0', weight: 2, fillOpacity: 0.08 }).addTo(map);
+    L.circleMarker([a.lat, a.lon], { radius: 5, color: '#fff', weight: 2, fillColor: '#1d1d1b', fillOpacity: 1 })
+      .addTo(map).bindTooltip(SHORT[a.id] + ' (harita)');
+  }
+  fixLayer = L.layerGroup().addTo(map);
+  meanLayer = L.layerGroup().addTo(map);
+  fixMarker = L.circleMarker([0, 0], { radius: 7, color: '#fff', weight: 2, fillColor: '#2f6fd6', fillOpacity: 1 });
+  accCircle = L.circle([0, 0], { radius: 1, color: '#2f6fd6', weight: 1, fillOpacity: 0.08 });
+} else {
+  $('map').style.height = 'auto';
+  $('map').innerHTML = '<section class="note">Harita yüklenemedi (internet yok); kayıt yine çalışır.</section>';
+}
+const LABEL_COLOR = { sakura: '#e4572e', garden: '#29a35a', tree: '#8a5cd1', qa: '#e0a100', walk: '#7a7a7a' };
+function drawFix(c) {
+  if (!map) return;
+  fixMarker.setLatLng([c.latitude, c.longitude]).addTo(map);
+  accCircle.setLatLng([c.latitude, c.longitude]).setRadius(c.accuracy).addTo(map);
+  L.circleMarker([c.latitude, c.longitude], { radius: 2, stroke: false, fillColor: LABEL_COLOR[label], fillOpacity: 0.7 }).addTo(fixLayer);
+}
+function drawMeans(st) {
+  if (!map) return;
+  meanLayer.clearLayers();
+  for (const s of st) {
+    if (!s.nGood) continue;
+    L.polyline([[s.a.lat, s.a.lon], [s.lat, s.lon]], { color: LABEL_COLOR[s.a.id], weight: 2 }).addTo(meanLayer);
+    L.circleMarker([s.lat, s.lon], { radius: 6, color: '#fff', weight: 2, fillColor: LABEL_COLOR[s.a.id], fillOpacity: 1 })
+      .addTo(meanLayer).bindTooltip(`${SHORT[s.a.id]} (ölçülen, ${s.nGood} konum)`);
+  }
+}
+
+// ---------- Export ----------
+function csvCell(v) { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }
+function toCsv(cols, rows) { return [cols.join(','), ...rows.map(r => cols.map(c => csvCell(r[c])).join(','))].join('\n'); }
+async function deliver(name, text) {
+  const file = new File([text], name, { type: 'text/csv' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+$('exportBtn').onclick = () => {
+  if (!run || !run.rows.length) return;
+  save();
+  deliver(`${run.meta.run}_fixes.csv`, toCsv(COLS, run.rows));
+};
+$('summaryBtn').onclick = () => {
+  if (!run) return;
+  const rows = artworkStats(run.rows).map(s => ({
+    run: run.meta.run, carrier: run.meta.carrier, device: run.meta.device, carry: run.meta.carry,
+    artwork: s.a.id, map_lat: s.a.lat, map_lon: s.a.lon, n_fix: s.n, n_good: s.nGood,
+    mean_lat: s.lat == null ? '' : s.lat.toFixed(7), mean_lon: s.lon == null ? '' : s.lon.toFixed(7),
+    offset_m: s.offset == null ? '' : s.offset.toFixed(1), rms_spread_m: s.rms == null ? '' : s.rms.toFixed(1),
+    p95_spread_m: s.p95 == null ? '' : s.p95.toFixed(1), median_acc_m: s.medAcc == null ? '' : s.medAcc.toFixed(1),
+    median_d_map_m: s.medDMap == null ? '' : s.medDMap.toFixed(1), detector_hit_share: s.hit == null ? '' : s.hit.toFixed(3),
+  }));
+  const cols = Object.keys(rows[0]);
+  deliver(`${run.meta.run}_summary.csv`, `# settle_s=${SETTLE_S}, max_acc_m=${CFG.maxAcc}\n` + toCsv(cols, rows));
+};
+
+function logLine(text) {
+  const div = document.createElement('div');
+  div.textContent = `${new Date().toLocaleTimeString()} ${text}`;
+  $('log').prepend(div);
+}
+
+// ---------- Boot ----------
+$('settleS').textContent = SETTLE_S;
+$('maxAccS').textContent = CFG.maxAcc;
+if (!window.isSecureContext) $('secureWarn').style.display = 'block';
+renderCarry();
+{
+  const saved = store(true);
+  if (saved && saved.run && saved.run.rows && saved.run.rows.length) {
+    run = saved.run; label = saved.label || 'walk'; labelSince = saved.labelSince || Date.now();
+    carry = run.meta.carry || carry; renderCarry();
+    $('runName').value = run.meta.run; $('carrier').value = run.meta.carrier;
+    $('device').value = run.meta.device; $('note').value = run.meta.note;
+    for (const id of ['runName', 'carrier', 'device']) $(id).disabled = true;
+    $('startBtn').textContent = 'Devam et';
+    const n = run.rows.filter(r => r.kind === 'fix').length;
+    $('restoreNote').textContent = `"${run.meta.run}" geri yüklendi: ${n} konum. Devam etmek için "Devam et"e basın.`;
+    if (map) for (const r of run.rows) if (r.kind === 'fix')
+      L.circleMarker([r.lat, r.lon], { radius: 2, stroke: false, fillColor: LABEL_COLOR[r.label] || '#7a7a7a', fillOpacity: 0.7 }).addTo(fixLayer);
+  } else {
+    $('runName').value = defaultRunName();
+  }
+  renderLabels(); renderStats();
+}
+</script>
+</body>
+</html>
